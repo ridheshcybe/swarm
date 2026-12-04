@@ -1,0 +1,245 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\textfloatsep}{6pt plus 1.5pt minus 1.5pt}
+\setlength{\floatsep}{5pt plus 1.5pt minus 1.5pt}
+\setlength{\intextsep}{5pt plus 1.5pt minus 1.5pt}
+\setlength{\abovecaptionskip}{3pt}
+\setlength{\belowcaptionskip}{2pt}
+
+\begin{document}
+
+\title{Scale-Free, Comms-Robust Swarm Search under\\Degraded Communications and Drone Attrition}
+
+\author{\IEEEauthorblockN{Ridhesh Walavalkar}
+\IEEEauthorblockA{Technical Report / Preprint (Simulation Only, Unreviewed) $\cdot$ MIT Open-Source Release\\walavalkarridhesh@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+Decentralized multi-UAV search in post-disaster response faces variable team/map scale, interference-degraded communications, and drone attrition. We present \textbf{ScaleFreeRoleMAPPO}, a parameter-shared attention policy trained at $N{=}10$ on $64{\times}64$--$128{\times}128$ grids that transfers zero-shot from $N{=}5$ to $50$ agents and up to $256{\times}256$ maps. Combining frontier cross-attention, neighbor message attention, Voronoi-warm-started detached-critic MAPPO, and an auxiliary capability-aligned role bottleneck (comparable to fixed roles on stationary fleets), our policy yields overlapping CIs in small nominal runs but cuts degraded $96{\times}96$ search time by \textbf{43.4 steps} over the fastest heuristic (\textsc{DeconflictedFrontier}: $220.9$ vs.\ $264.3$, 95\% CI $[-73.8, -13.6]$) while trading slightly lower completion ($86.7\%$ vs.\ $90.0\%$--$92.0\%$). Its clearest simultaneous speed and completion gains emerge under severe comms denial, heavy attrition, and zero-shot scale ($N{\ge}20$, $\ge 192{\times}192$).
+\end{abstract}
+
+\begin{IEEEkeywords}
+multi-agent reinforcement learning, swarm exploration, scale-free attention, degraded communications, fault tolerance
+\end{IEEEkeywords}
+
+\section{Introduction}
+Autonomous uncrewed aerial vehicle (UAV) teams searching disaster zones for missing persons or hazards must map unknown obstacles without central coordination. Classical multi-robot exploration relies on frontier assignment \cite{yamauchi1997frontier,burgard2005coordinated}, market auctions \cite{zlot2002market}, or Voronoi partitioning \cite{cortes2004coverage}. While training-free and reliable in small nominal arenas, heuristic planners degrade sharply when wireless links drop or suffer radio interference zones, when heterogeneous sensors create asymmetric sweep rates, or when drones fail mid-mission.
+
+Recent multi-agent reinforcement learning (MARL) planners improve coordination through centralized training with decentralized execution (CTDE) \cite{yu2022mappo,yu2022maans} and attention-based spatial reasoning \cite{cao2023ariadne}. Yet prior studies rarely evaluate variable team scale, degraded links, heterogeneity, and mid-mission failures within one benchmark with paired multi-seed confidence intervals.
+
+\textbf{One-sentence claim:} \emph{A single Voronoi-warm-started, detached-critic attention policy trained on $10$ heterogeneous drones and $\le 128{\times}128$ grids zero-shot transfers to $5$--$50$ drones and $256{\times}256$ maps while cutting time-to-target under degraded conditions and at scale by $16.4\%$--$38.8\%$ over decentralized frontier heuristics.}
+
+Our contributions in this simulation-only technical report are:
+\begin{enumerate}
+  \item \textbf{Degraded Search Benchmark:} Open-source procedural maps ($64{\times}64$ to $256{\times}256$), finite-range delayed gossip with RF interference zones, heterogeneous agents, sensor faults, and kills ($10\%$--$50\%$).
+  \item \textbf{Scale-Free Attention Policy:} Variable-input cross-attention over frontier and neighbor tokens stabilized via Voronoi warm-start, detached critic, and an auxiliary 3-role bottleneck.
+  \item \textbf{50-Seed Paired Suite:} Three training seeds ($42,43,44$) evaluated over $50$ unseen seeds with $10{,}000$-resample paired bootstrap 95\% CIs against five heuristics and four ablations.
+  \item \textbf{Candid Failure Reporting:} We document nominal CI overlap, degraded $96{\times}96$ completion trade-offs ($86.7\%$ vs.\ $90\%$--$92\%$), minor role gains, and extreme-scale horizon limits.
+\end{enumerate}
+
+\section{Related Work}
+\textbf{Classical Multi-Robot Exploration.} Frontier-based exploration \cite{yamauchi1997frontier} and probabilistic utility maximization \cite{burgard2005coordinated} remain strong baselines. Decentralized coordination via market-based auctions \cite{zlot2002market} and centroidal Voronoi partitioning \cite{cortes2004coverage} avoid single-point failures, yet still depend on timely state broadcasts and greedy geometric proximity.
+
+\textbf{Attention \& Scale-Free MARL Exploration.} MAPPO \cite{yu2022mappo} established strong on-policy CTDE baselines, extended to grid exploration by MAANS \cite{yu2022maans} and asynchronous control \cite{yu2023async}. Attention over topological exploration graphs \cite{cao2023ariadne} and zero-shot scalable MARL \cite{guo2024shppo} decouple network weights from agent count, though typically without simultaneous attrition and heterogeneous sensors.
+
+\textbf{Comms-Constrained \& Heterogeneous Coordination.} Intermittent rendezvous planners \cite{silva2024intermittent}, implicit rendezvous \cite{tan2024ir2}, and privileged-learning bandwidth-limited MARL \cite{ma2024privileged} address sparse connectivity. Separately, HetGPPO \cite{bettini2023hetgppo} and capability-aware policies \cite{howell2024capability} model heterogeneous robots.
+
+\textbf{Emergent Roles.} ROMA \cite{wang2020roma} and RODE \cite{wang2021rode} factorize joint action spaces into emergent role latents. We adapt soft discrete role bottlenecks to physical UAV capabilities under active jamming and kills (Table~\ref{tab:gap}).
+
+\begin{table}[t]
+\centering
+\caption{Comparison of Prior Exploration Work vs.\ Our Benchmark}
+\label{tab:gap}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Method / Work} & \textbf{Scale-Free} & \textbf{Comms+Jam} & \textbf{Heterog.} & \textbf{Roles} & \textbf{Kills/Faults} \\
+\midrule
+Frontier / Voronoi \cite{yamauchi1997frontier,cortes2004coverage} & \checkmark & $\times$ & $\times$ & $\times$ & $\times$ \\
+MAANS / ARiADNE \cite{yu2022maans,cao2023ariadne} & Partial & $\times$ & $\times$ & $\times$ & $\times$ \\
+HetGPPO / Cap-Aware \cite{bettini2023hetgppo,howell2024capability} & \checkmark & $\times$ & \checkmark & Implicit & $\times$ \\
+IR$^2$ / Priv-Comms \cite{tan2024ir2,ma2024privileged} & \checkmark & \checkmark & $\times$ & $\times$ & $\times$ \\
+ROMA / RODE \cite{wang2020roma,wang2021rode} & $\times$ & $\times$ & $\times$ & \checkmark & $\times$ \\
+\textbf{Ours (ScaleFreeRoleMAPPO)} & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Method}
+
+\subsection{Decentralized POMDP with Degraded Comms \& Faults}
+We formulate multi-UAV search over procedural 4-connected occupancy grids $\mathcal{G}\in\mathbb{R}^{G\times G}$ ($G{\in}[64,256]$, obstacle density $0.14$) spanning four terrain families: \textit{open}, \textit{rooms}, \textit{corridors}, and \textit{mixed}, seeded with $M$ static targets placed solely within the giant reachable component $\mathcal{R}\subseteq\mathcal{G}$. Coverage is strictly measured over $|\mathcal{R}|$ to eliminate unreachable obstacle-pocket artifacts. The mission ends upon finding all $M$ targets or reaching horizon $T_{\max}$ ($450$ steps at $96{\times}96$).
+
+\textbf{Heterogeneity.} Each drone $i$ samples one of three physical profiles: \textit{scout} (sensor radius $r{=}4$, speed $2$ sub-ticks/step, battery $0.68\,T_{\max}$), \textit{sweeper} ($r{=}7$, speed $1$, battery $1.05\,T_{\max}$), or \textit{relay} ($r{=}5$, speed $1$, battery $1.45\,T_{\max}$, $1.65\times$ comms range).
+
+\textbf{Delayed Gossip \& Jamming.} Each drone maintains only its local belief grid (unknown, free, obstacle, visited) and target discoveries. At each step, drone $i$ attempts to send its bit-packed belief update and a learned $16$-D latent vector $\mathbf{m}_i\in\mathbb{R}^{16}$ to neighbors within effective range $R_{\text{eff}}(i)$. Messages are dropped independently with probability $p_{\text{drop}}$, blocked whenever the segment intersects a circular jamming zone, or delayed by $d$ steps in a FIFO link buffer. Relays track multi-hop forwarding across intermittent components.
+
+\textbf{Attrition \& Sensor Faults.} Under degraded evaluation, a fraction $f_{\text{kill}}\in[0.10,0.50]$ of drones suffer permanent hardware loss mid-mission (e.g., $t{=}40$), while active drones incur stochastic sensor faults ($p_{\text{fault}}{=}0.15$--$0.20$) that halve sensing radius and induce a $0.30$ per-step target miss probability.
+
+\subsection{Scale-Free Attention Policy Architecture}
+To execute identically across any $N$ and $G$, each drone observes: (i) a $15{\times}15$ multi-channel egocentric crop around its pose, (ii) a $14$-D normalized scalar state vector (position, speed, radius, battery, jam status, elapsed time, capability hints), (iii) up to $K_F{=}24$ candidate frontier cluster tokens ($6$-D: relative offset, Manhattan distance, cluster size, local density, role affinity), and (iv) up to $K_N{=}12$ neighbor tokens carrying relative kinematics and received $16$-D messages (plus age since reception).
+
+\begin{figure}[t]
+\centering
+\fbox{\parbox{0.96\columnwidth}{\scriptsize
+\textbf{ScaleFreeRoleNet} ($d{=}128$, $4$-head attention, $2$ layers):\\
+1. \textbf{Encoders:} $3$-layer $\text{EgoCNN}(15{\times}15) \oplus \text{SelfMLP}(14) \rightarrow \mathbf{h}_i^{\text{ego}}\in\mathbb{R}^{128}$.\\
+2. \textbf{Neighbor Graph Attn:} Multi-head self-attention over $\le 12$ neighbor tokens $\mathbf{n}_{ij}\oplus\mathbf{m}_j \rightarrow \mathbf{h}_i^{\text{nbr}}$.\\
+3. \textbf{Soft 3-Role Head:} $\mathbf{z}_i = \text{softmax}(\mathbf{W}_r[\mathbf{h}_i^{\text{ego}}, \mathbf{h}_i^{\text{nbr}}]/\tau)$, $\tau{:}1.0{\rightarrow}0.5$, yielding soft role distribution over \{\textit{scout}, \textit{sweeper}, \textit{relay}\} and role-conditioned query $\mathbf{q}_i$.\\
+4. \textbf{Frontier Cross-Attn + Pointer Actor:} Query $\mathbf{q}_i$ attends over dynamic frontier set $\mathcal{F}_i$ ($|\mathcal{F}_i|\le 24$), producing pointer logits $\pi_\theta(a_i|\mathbf{o}_i)$ and next broadcast $\mathbf{m}_i$.\\
+5. \textbf{Detached CTDE Critic:} 3-layer MLP $V_\phi(\text{sg}[\mathbf{h}_i^{\text{ego}}, \mathbf{h}_i^{\text{nbr}}, \bar{\mathbf{h}}_{\text{team}}, \mathbf{g}_{\text{env}}])$ stops value gradients from corrupting backbone features.
+}}
+\caption{Overview of the parameter-shared, fixed-dimension \texttt{ScaleFreeRoleNet} forward graph.}
+\label{fig:arch}
+\end{figure}
+
+Actions select a target frontier cluster every $8$ steps (or immediately upon frontier arrival/exhaustion) tracked via local obstacle-aware shortest-path stepping.
+
+\subsection{Voronoi Warm-Start \& Detached-Critic MAPPO}
+On sparse-target grids, random PPO policies collapse before discovering frontier-sweeping geometry. We therefore warm-start actor weights using behavioral cloning (64 episodes) plus DAgger (16 episodes) from our decentralized \textsc{VoronoiFrontier} teacher ($N{=}10$, $G{\in}\{64,96,128\}$). During subsequent on-policy MAPPO ($320{,}000$ active team steps, 4 rollout workers, rewards scaled by $0.05$), two stabilization mechanisms proved critical:
+\begin{enumerate}
+  \item \textbf{Critic Gradient Detachment:} Feeding stop-gradient embeddings $\text{sg}[\mathbf{h}_i]$ into $V_\phi$ and running $3$ critic-warmup rollouts prevents early uncalibrated Smooth-L1 critic losses from distorting the imitation-initialized policy backbone.
+  \item \textbf{Role Regularization:} Alongside clipped PPO, KL anchoring ($\beta_{\text{KL}}{=}0.015{\rightarrow}0$), and entropy decay ($0.006{\rightarrow}0.0015$), we add an auxiliary role loss $\mathcal{L}_{\text{role}} = -0.05\,I(\mathbf{z}; \mathbf{c}_{\text{state}}) + 0.05\,\text{KL}(\mathbf{z}\,\|\,\mathbf{u}_{\text{cap}})$ encouraging diversity while softly aligning roles to hardware capabilities.
+\end{enumerate}
+
+\section{Experimental Setup}
+\textbf{Baselines.} We evaluate five purely decentralized, belief-only heuristics sharing identical frontier extractors and comms constraints: \textsc{RandomWalk}, \textsc{GreedyFrontier}, \textsc{DeconflictedFrontier} (repulsion among last-known neighbor targets), \textsc{AuctionFrontier} (decentralized distance-minus-crowd bidding), and \textsc{VoronoiFrontier} (nearest-generator Voronoi cell frontier assignment). While we review learned MARL exploration methods such as MAANS \cite{yu2022maans}, ARiADNE \cite{cao2023ariadne}, and IR$^2$ \cite{tan2024ir2}, this technical report benchmarks only against heuristics and internal ablations; adapting external learned baselines to this degraded-comms and attrition simulator is left as future work.
+
+\textbf{Ablations.} We train three seeds ($42,43,44$) for Full \texttt{ScaleFreeRoleMAPPO} and four single-factor ablations: \textsc{no\_warmstart} (from-scratch PPO), \textsc{no\_attention} (mean-pooled neighbor/frontier features), \textsc{no\_comms} (zeroed neighbor channel), and \textsc{fixed\_roles} (one-hot capability role without learned adaptation).
+
+\textbf{Evaluation Protocol.} Every benchmark uses $50$ unseen seeds with paired comparisons and $10{,}000$-resample bootstrap 95\% confidence intervals (CI): (i) \textbf{Main} ($96{\times}96$, $N{=}10$, $10$ targets, nominal vs.\ degraded with $p_{\text{drop}}{=}0.15$, delay $2$, $1$ jam zone, $25\%$ kill @ step 40, $15\%$ fault), (ii) \textbf{Comms Sweep} ($5$ levels from \textit{ideal} to \textit{denied}: $70\%$ drop, delay $4$, $3$ jam zones), (iii) \textbf{Failure Sweep} ($0\%$--$50\%$ kills @ step 40 + $20\%$ faults), and (iv) \textbf{Zero-Shot Scaling} using \emph{only} seed-42 Full policy across $N\in\{5,10,20,35,50\}$ at $128{\times}128$ and $G\in\{64,96,128,192,256\}$ at $N{=}20$.
+
+\section{Results}
+
+\subsection{Main Nominal \& Degraded Performance}
+Table~\ref{tab:main} summarizes 50-seed results across all four map types. Under nominal conditions, \texttt{ScaleFreeRoleMAPPO} records a lower mean time ($162.2$ $[142.0, 185.1]$ vs.\ $181.2$ $[166.9, 195.4]$ for \textsc{DeconflictedFrontier}), but the 95\% CIs overlap and its completion rate is slightly lower ($95.3\%$ vs.\ $100.0\%$ for \textsc{Deconflicted}, \textsc{Voronoi}, and \textsc{Auction}). Thus, our policy does not establish a clear advantage on small nominal runs; its significant gains arise under degradation and at larger scale. Under degraded conditions, heuristics slow by $+83$ to $+87$ steps, whereas \texttt{ScaleFreeRoleMAPPO} lowers mean search time to $\mathbf{220.9}$ ($[197.5, 245.4]$) and median to $199.5$, yielding significant paired reductions of $\mathbf{-43.4}$ steps ($[-73.8, -13.6]$) vs.\ \textsc{Deconflicted}, $\mathbf{-52.4}$ ($[-83.6, -21.4]$) vs.\ \textsc{Voronoi}, $\mathbf{-52.8}$ ($[-84.4, -20.4]$) vs.\ \textsc{Auction}, and $\mathbf{-74.2}$ ($[-102.9, -45.0]$) vs.\ \textsc{Greedy}. Openly, it achieves faster mean clearance at the cost of slightly fewer completed episodes within $450$ steps ($86.7\%$ vs.\ $90.0\%$--$92.0\%$ for the top heuristics).
+
+\begin{table}[t]
+\centering
+\caption{Main 50-Seed Benchmark ($96{\times}96$, $N{=}10$, $10$ Targets; Learned = $3\times 50$ eps)}
+\label{tab:main}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\textbf{Scen.} & \textbf{Policy} & \textbf{Mean Time [95\% CI]} & \textbf{Med.} & \textbf{Cov\%} & \textbf{Done\%} \\
+\midrule
+\multirow{6}{*}{Nom.}
+& \textbf{LearnedMAPPO (Full)} & \textbf{162.2} [142.0, 185.1] & \textbf{135.7} & 91.4 & 95.3 \\
+& DeconflictedFrontier & 181.2 [166.9, 195.4] & 187.5 & 90.3 & 100.0 \\
+& VoronoiFrontier & 186.3 [170.8, 202.5] & 186.0 & 91.1 & 100.0 \\
+& AuctionFrontier & 188.4 [171.7, 206.3] & 189.0 & 90.4 & 100.0 \\
+& GreedyFrontier & 224.3 [198.3, 252.3] & 199.0 & 92.0 & 96.0 \\
+& RandomWalk & 450.0 [450.0, 450.0] & 450.0 & 52.7 & 0.0 \\
+\midrule
+\multirow{10}{*}{Deg.}
+& Ablation\_fixed\_roles & 216.2 [190.9, 242.1] & 194.2 & 90.0 & 87.3 \\
+& \textbf{LearnedMAPPO (Full)} & \textbf{220.9} [197.5, 245.4] & 199.5 & \textbf{90.9} & 86.7 \\
+& DeconflictedFrontier & 264.3 [239.6, 290.4] & 242.0 & 91.6 & 90.0 \\
+& Ablation\_no\_attention & 270.3 [243.1, 298.8] & 256.5 & 90.4 & 71.3 \\
+& Ablation\_no\_comms & 271.3 [244.1, 299.1] & 253.7 & 87.5 & 69.3 \\
+& VoronoiFrontier & 273.4 [248.4, 299.8] & 248.0 & 91.7 & 92.0 \\
+& AuctionFrontier & 273.7 [246.8, 301.3] & 256.5 & 91.4 & 90.0 \\
+& GreedyFrontier & 295.1 [263.6, 326.4] & 283.0 & 88.5 & 76.0 \\
+& Ablation\_no\_warmstart & 317.8 [286.8, 347.6] & 321.8 & 85.3 & 53.3 \\
+& RandomWalk & 450.0 [450.0, 450.0] & 450.0 & 46.8 & 0.0 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\columnwidth]{../results/scaling_curve.png}
+\caption{Zero-shot transfer from an $N{=}10$ checkpoint to team sizes $N{=}5$--$50$ ($128{\times}128$, left) and map sizes $64{\times}64$--$256{\times}256$ ($N{=}20$, right) with 95\% bootstrap CIs.}
+\label{fig:scale}
+\end{figure}
+
+\subsection{Zero-Shot Scaling to 5--50 Drones and 256$\times$256 Maps}
+Despite training solely on $N{=}10$ drones and $G{\le}128$, Table~\ref{tab:zeroshot} and Fig.~\ref{fig:scale} show clean monotonic transfer. At $N{=}20$ ($128{\times}128$), \texttt{LearnedMAPPO} clears all $12$ targets in $173.3$ steps ($100\%$ completion) versus $283.1$ for \textsc{Deconflicted} ($38.8\%$ faster). At $N{=}50$, it finishes in $62.8$ steps vs.\ $75.4$ (\textsc{Auction}) and $102.5$ (\textsc{no\_attention}). Across map scale at $N{=}20$, on $192{\times}192$ maps it achieves $88.0\%$ completion in $444.1$ steps vs.\ $46.0\%$ ($645.9$ steps, \textsc{Auction}); on $256{\times}256$ arenas it reaches $89.9\%$ reachable coverage ($36.0\%$ completion) while heuristics stall at $68.6\%$--$75.3\%$ coverage ($0\%$--$10\%$ completion).
+
+\begin{table}[t]
+\centering
+\caption{Zero-Shot Generalization ($50$ Seeds, Mixed Degraded Terrain)}
+\label{tab:zeroshot}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\textbf{Sweep} & \textbf{Scale} & \textbf{LearnedMAPPO} & \textbf{Best Heuristic} & \textbf{No-Attn} & \textbf{Done\% (O/H)} \\
+\midrule
+\multirow{5}{*}{Team ($G{=}128$)}
+& $N{=}5$ & \textbf{529.4} [510.4, 544.7] & 547.9 (Deconf.) & 548.7 & \textbf{12.0} / 2.0 \\
+& $N{=}10$ & \textbf{378.9} [340.2, 417.5] & 454.3 (Deconf.) & 477.2 & \textbf{74.0} / 48.0 \\
+& $N{=}20$ & \textbf{173.3} [153.8, 194.3] & 283.1 (Deconf.) & 278.4 & \textbf{100.0} / 92.0 \\
+& $N{=}35$ & \textbf{84.6} [75.8, 93.4] & 128.2 (Deconf.) & 147.4 & 100.0 / 100.0 \\
+& $N{=}50$ & \textbf{62.8} [52.4, 75.0] & 75.4 (Auction) & 102.5 & 100.0 / 100.0 \\
+\midrule
+\multirow{5}{*}{Map ($N{=}20$)}
+& $64{\times}64$ & \textbf{34.1} [29.8, 38.9] & 35.9 (Deconf.) & --- & 100.0 / 100.0 \\
+& $96{\times}96$ & \textbf{94.2} [80.4, 110.4] & 124.0 (Auction) & --- & 100.0 / 100.0 \\
+& $128{\times}128$ & \textbf{173.3} [153.8, 194.3] & 283.1 (Deconf.) & --- & \textbf{100.0} / 92.0 \\
+& $192{\times}192$ & \textbf{444.1} [400.4, 489.3] & 645.9 (Auction) & --- & \textbf{88.0} / 46.0 \\
+& $256{\times}256$ & \textbf{795.6} [751.0, 837.2] & 876.5 (Deconf.) & --- & \textbf{36.0} / 10.0 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Robustness to Comms Denial \& Mid-Mission Attrition}
+Figs.~\ref{fig:comms}--\ref{fig:fail} plot robustness sweeps across $50$ seeds each. Under severe to denied communications ($70\%$ drop, $4$-step delay, $3$ jam zones), heuristics suffer severe stale-belief conflicts (\textsc{Deconflicted} $332.9$, \textsc{Greedy} $337.4$), whereas \texttt{LearnedMAPPO} retains $\mathbf{209.2}$ steps ($[181.4, 238.5]$) and $96.0\%$ completion vs.\ $64\%$--$84\%$ for heuristics and $78\%$ for \textsc{no\_comms} ($243.2$ steps). Across $0\%$--$50\%$ kills at step 40 with $20\%$ sensor faults (Fig.~\ref{fig:fail}), \texttt{LearnedMAPPO} widens its lead from $151.6$ vs.\ $240.8$ ($0\%$) to $222.0$ vs.\ $321.3$ ($40\%$) and $288.5$ ($80\%$ completion) vs.\ $346.8$ ($58\%$) at $50\%$ fleet loss.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.80\columnwidth]{../results/comms_loss_curve.png}
+\caption{Comms degradation sweep from \textit{ideal} to \textit{denied} ($70\%$ drop, $4$-step delay, $3$ jam zones) over $50$ seeds.}
+\label{fig:comms}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.80\columnwidth]{../results/failure_curve.png}
+\caption{Mid-mission kill sweep ($0\%$--$50\%$ lost at step 40, $20\%$ sensor faults) across learned policy, fixed roles, and heuristics.}
+\label{fig:fail}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.80\columnwidth]{../results/ablation_bars.png}
+\caption{Ablation time-to-all (left) and role shares $(0.386/0.415/0.199)$ plus $99.9\%$ hardware capability match (right).}
+\label{fig:ablate}
+\end{figure}
+
+\subsection{Ablations \& Auxiliary Role Specialization}
+Fig.~\ref{fig:ablate} and Table~\ref{tab:main} isolate each design choice across 3 training seeds $\times$ 50 eval episodes:
+\begin{itemize}
+  \item \textbf{Warm-Start Essential:} Removing BC+DAgger (\textsc{no\_warmstart}) degrades search time from $220.9$ to $317.8$ steps ($53.3\%$ completion), confirming sparse multi-target navigation requires geometric priors.
+  \item \textbf{Attention Powers Scaling:} Mean-pooling (\textsc{no\_attention}) degrades main search to $270.3$ steps ($71.3\%$ done) and collapses zero-shot scaling ($N{=}20$: $278.4$ vs.\ $173.3$; $N{=}50$: $102.5$ vs.\ $62.8$).
+  \item \textbf{Learned Messages Matter:} Zeroing comms embeddings (\textsc{no\_comms}) drops performance to $271.3$ steps ($69.3\%$ done), showing policies exploit 16-D messages under packet loss.
+  \item \textbf{Auxiliary Roles vs.\ Fixed Roles (Minor Finding):} On the fixed $N{=}10$ benchmark (Table~\ref{tab:main}), \textsc{fixed\_roles} slightly beats \texttt{Full} ($216.2$, $87.3\%$ done vs.\ $220.9$, $86.7\%$) because $0.05$ capability alignment makes learned roles match hardware profiles $99.9\%$ of the time ($38.6\%$ scout / $41.5\%$ sweeper / $19.9\%$ relay). Soft role fluidity only shows an advantage across the $0\%$--$40\%$ attrition sweep (Fig.~\ref{fig:fail}, e.g.\ $196.5$ [$100\%$ done] vs.\ $234.7$ [$78\%$ done] at $30\%$ kill), making learned roles a secondary effect rather than a standalone driver.
+\end{itemize}
+
+\section{Limitations}
+We report five candid limitations of this simulation-only preprint:
+\begin{enumerate}
+  \item \textbf{Degraded Completion Trade-Off:} At $96{\times}96$, $N{=}10$, \texttt{Full} lowers mean time ($220.9$ vs.\ $264.3$--$273.7$) but completes slightly fewer runs ($86.7\%$ vs.\ $90.0\%$--$92.0\%$) due to tail timeouts.
+  \item \textbf{Role Redundancy:} Capability alignment ($0.05$) maps roles to hardware ($99.9\%$), so \textsc{fixed\_roles} edges \texttt{Full} on stationary fleets.
+  \item \textbf{Heuristic-Only External Baselines:} Direct comparison against external learned MARL baselines (MAANS \cite{yu2022maans}, ARiADNE \cite{cao2023ariadne}, IR$^2$ \cite{tan2024ir2}) is left as future work.
+  \item \textbf{Horizon \& 2D Abstraction:} Extreme $N{=}5$ ($12.0\%$ done) and $256{\times}256$ ($36.0\%$ done) hit horizon caps; the simulator models 2D grids and circular RF interference zones rather than 3D wind or ray-traced propagation.
+  \item \textbf{Single-Seed Scaling Eval:} Zero-shot scaling uses seed 42 (3-seed uncertainty covers Main, Comms, and Failure benchmarks).
+\end{enumerate}
+
+\section{Conclusion}
+This technical report shows that frontier/neighbor attention with Voronoi-warm-started, detached-critic MAPPO enables a single decentralized policy trained on $10$ drones to cut search time under degraded comms, attrition ($0\%$--$50\%$), and zero-shot scale ($5$--$50$ drones, up to $256{\times}256$), while noting nominal CI overlap and small-arena completion trade-offs. Code, 15 checkpoints, CSVs, and videos are released under MIT.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
